@@ -24,6 +24,45 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Add Persian meanings (German Wiktionary)
+        run: |
+          curl -fL --retry 3 -o "$RUNNER_TEMP/de.jsonl.gz" https://kaikki.org/dewiktionary/raw-wiktextract-data.jsonl.gz
+          cat > "$RUNNER_TEMP/persian.py" <<'PY'
+          import glob, gzip, json, sys
+          POS = {"noun": "NOUN", "name": "NOUN", "verb": "VERB", "adj": "ADJ", "adv": "ADV"}
+          fa = {}
+          with gzip.open(sys.argv[1], "rt", encoding="utf-8") as f:
+              for line in f:
+                  e = json.loads(line)
+                  if e.get("lang_code") != "de":
+                      continue
+                  for t in e.get("translations", []):
+                      if t.get("lang_code") == "fa" and t.get("word"):
+                          words = fa.setdefault((e.get("word"), POS.get(e.get("pos"))), [])
+                          if t["word"] not in words:
+                              words.append(t["word"])
+          total = added = 0
+          for path in glob.glob("public/data/lexicon/*.json"):
+              with open(path, encoding="utf-8") as f:
+                  data = json.load(f)
+              for entry in data.values():
+                  if not isinstance(entry, dict) or "gloss_en" not in entry:
+                      continue
+                  total += 1
+                  words = fa.get((entry.get("lemma"), entry.get("pos")))
+                  if words:
+                      gloss = entry["gloss_en"]
+                      persian = "\u2067" + "\u060c ".join(words[:3]) + "\u2069"
+                      gloss["text"] = " | ".join(x for x in (gloss.get("text"), persian) if x)
+                      added += 1
+              with open(path, "w", encoding="utf-8") as f:
+                  json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+          print(f"Persian meanings added to {added} of {total} words")
+          if not added:
+              sys.exit("No Persian meanings found")
+          PY
+          python3 -I "$RUNNER_TEMP/persian.py" "$RUNNER_TEMP/de.jsonl.gz"
+
       - name: Build the website (relative paths, data included)
         run: |
           npm ci
@@ -34,7 +73,7 @@ jobs:
         run: |
           npm install @capacitor/core@7 @capacitor/android@7
           npm install -D @capacitor/cli@7
-          npx cap init "German Word Families" com.example.wordfamilies --web-dir dist
+          npx cap init "Word Families FA" com.example.wordfamilies.fa --web-dir dist
           npx cap add android
           npx cap sync android
 
@@ -44,5 +83,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: german-word-families-apk
+          name: german-word-families-persian-apk
           path: web/android/app/build/outputs/apk/debug/app-debug.apk
